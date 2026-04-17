@@ -1,0 +1,35 @@
+{
+  "name": "oauth2-authorization-server",
+  "version": "1.0.0",
+  "description": "OAuth 2.0 / OpenID Connect Authorization Server with PKCE, JWT/RS256, RBAC, and Token Rotation",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js",
+    "dev": "node --watch src/index.js",
+    "test": "node tests/oauth.test.js",
+    "seed": "node src/db/seed.js"
+  },
+  "keywords": [
+    "oauth2",
+    "openid-connect",
+    "oidc",
+    "authorization-server",
+    "pkce",
+    "jwt",
+    "rbac"
+  ],
+  "author": "Jesse Mandevamirtham",
+  "license": "MIT",
+  "dependencies": {
+    "bcryptjs": "^2.4.3",
+    "better-sqlite3": "^11.7.0",
+    "sql.js": "^1.11.0",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.1",
+    "express-rate-limit": "^7.4.1",
+    "helmet": "^8.0.0",
+    "jsonwebtoken": "^9.0.2",
+    "uuid": "^11.0.3"
+  }
+}

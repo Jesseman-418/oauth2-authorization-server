@@ -1,0 +1,533 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>OAuth 2.0 Demo App</title>
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      background: #0f172a;
+      color: #e2e8f0;
+      min-height: 100vh;
+    }
+    .container { max-width: 800px; margin: 0 auto; padding: 40px 20px; }
+    h1 { font-size: 28px; margin-bottom: 4px; }
+    .subtitle { color: #94a3b8; margin-bottom: 32px; }
+    .card {
+      background: #1e293b;
+      border: 1px solid #334155;
+      border-radius: 12px;
+      padding: 24px;
+      margin-bottom: 20px;
+    }
+    .card h2 { font-size: 16px; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 16px; }
+    .btn {
+      display: inline-block;
+      padding: 10px 20px;
+      border: none;
+      border-radius: 8px;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.2s;
+      margin-right: 8px;
+      margin-bottom: 8px;
+    }
+    .btn-primary { background: #3b82f6; color: white; }
+    .btn-primary:hover { background: #2563eb; }
+    .btn-success { background: #22c55e; color: white; }
+    .btn-success:hover { background: #16a34a; }
+    .btn-danger { background: #ef4444; color: white; }
+    .btn-danger:hover { background: #dc2626; }
+    .btn-secondary { background: #475569; color: #e2e8f0; }
+    .btn-secondary:hover { background: #64748b; }
+    .profile-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .profile-item { background: #0f172a; border-radius: 8px; padding: 12px; }
+    .profile-label { font-size: 11px; color: #64748b; text-transform: uppercase; letter-spacing: 0.05em; }
+    .profile-value { font-size: 15px; margin-top: 4px; word-break: break-all; }
+    .token-display {
+      background: #0f172a;
+      border: 1px solid #334155;
+      border-radius: 8px;
+      padding: 12px;
+      font-family: 'SF Mono', Monaco, monospace;
+      font-size: 12px;
+      word-break: break-all;
+      max-height: 120px;
+      overflow-y: auto;
+      margin-top: 8px;
+      color: #a5b4fc;
+    }
+    .status-badge {
+      display: inline-block;
+      padding: 4px 10px;
+      border-radius: 20px;
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .status-authenticated { background: #065f46; color: #6ee7b7; }
+    .status-unauthenticated { background: #7f1d1d; color: #fca5a5; }
+    .log-container {
+      background: #0f172a;
+      border: 1px solid #334155;
+      border-radius: 8px;
+      padding: 12px;
+      max-height: 200px;
+      overflow-y: auto;
+      font-family: 'SF Mono', Monaco, monospace;
+      font-size: 12px;
+    }
+    .log-entry { padding: 3px 0; border-bottom: 1px solid #1e293b; }
+    .log-time { color: #64748b; }
+    .log-info { color: #60a5fa; }
+    .log-success { color: #34d399; }
+    .log-error { color: #f87171; }
+    .setup-card {
+      border: 2px dashed #334155;
+      background: transparent;
+    }
+    .setup-card input {
+      width: 100%;
+      padding: 8px 12px;
+      border: 1px solid #475569;
+      border-radius: 6px;
+      background: #0f172a;
+      color: #e2e8f0;
+      font-size: 14px;
+      margin-top: 4px;
+      margin-bottom: 12px;
+    }
+    .setup-card label { font-size: 13px; color: #94a3b8; display: block; }
+    .api-result {
+      background: #0f172a;
+      border: 1px solid #334155;
+      border-radius: 8px;
+      padding: 12px;
+      margin-top: 12px;
+    }
+    .api-result pre {
+      font-family: 'SF Mono', Monaco, monospace;
+      font-size: 12px;
+      white-space: pre-wrap;
+      color: #a5f3fc;
+    }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+  <script type="text/babel">
+    const { useState, useEffect, useCallback, useRef } = React;
+
+    const SERVER = window.location.origin;
+
+    // ─── PKCE Utilities ─────────────────────────────────────
+    function generateRandomString(length) {
+      const array = new Uint8Array(length);
+      crypto.getRandomValues(array);
+      return Array.from(array, b => b.toString(36).padStart(2, '0')).join('').slice(0, length);
+    }
+
+    async function generateCodeChallenge(verifier) {
+      const encoder = new TextEncoder();
+      const data = encoder.encode(verifier);
+      const hash = await crypto.subtle.digest('SHA-256', data);
+      return btoa(String.fromCharCode(...new Uint8Array(hash)))
+        .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    }
+
+    // ─── Token Helpers ──────────────────────────────────────
+    function parseJWT(token) {
+      try {
+        const [, payload] = token.split('.');
+        return JSON.parse(atob(payload.replace(/-/g, '+').replace(/_/g, '/')));
+      } catch { return null; }
+    }
+
+    function isTokenExpired(token) {
+      const payload = parseJWT(token);
+      if (!payload) return true;
+      return payload.exp * 1000 < Date.now();
+    }
+
+    // ─── Main App ───────────────────────────────────────────
+    function App() {
+      const [clientId, setClientId] = useState(localStorage.getItem('demo_client_id') || '');
+      const [tokens, setTokens] = useState(() => {
+        const saved = localStorage.getItem('demo_tokens');
+        return saved ? JSON.parse(saved) : null;
+      });
+      const [userInfo, setUserInfo] = useState(null);
+      const [logs, setLogs] = useState([]);
+      const [apiResult, setApiResult] = useState(null);
+      const logRef = useRef(null);
+
+      const addLog = useCallback((message, type = 'info') => {
+        const time = new Date().toLocaleTimeString();
+        setLogs(prev => [...prev.slice(-50), { time, message, type }]);
+      }, []);
+
+      // Save tokens to localStorage
+      useEffect(() => {
+        if (tokens) {
+          localStorage.setItem('demo_tokens', JSON.stringify(tokens));
+        } else {
+          localStorage.removeItem('demo_tokens');
+        }
+      }, [tokens]);
+
+      useEffect(() => {
+        if (clientId) localStorage.setItem('demo_client_id', clientId);
+      }, [clientId]);
+
+      // Handle callback (authorization code in URL)
+      useEffect(() => {
+        const url = new URL(window.location.href);
+        const code = url.searchParams.get('code');
+        const state = url.searchParams.get('state');
+        const error = url.searchParams.get('error');
+
+        if (error) {
+          addLog(`Authorization error: ${error}`, 'error');
+          window.history.replaceState({}, '', '/demo');
+          return;
+        }
+
+        if (code) {
+          addLog(`Received authorization code: ${code.slice(0, 12)}...`, 'success');
+
+          // Verify state
+          const savedState = sessionStorage.getItem('oauth_state');
+          if (state !== savedState) {
+            addLog('State mismatch! Possible CSRF attack.', 'error');
+            window.history.replaceState({}, '', '/demo');
+            return;
+          }
+          addLog('State parameter verified (CSRF protection)', 'success');
+
+          // Exchange code for tokens
+          const codeVerifier = sessionStorage.getItem('pkce_verifier');
+          exchangeCode(code, codeVerifier);
+          window.history.replaceState({}, '', '/demo');
+        }
+      }, []);
+
+      // Fetch user info when we have tokens
+      useEffect(() => {
+        if (tokens?.access_token && !isTokenExpired(tokens.access_token)) {
+          fetchUserInfo();
+        }
+      }, [tokens?.access_token]);
+
+      // Auto-scroll logs
+      useEffect(() => {
+        if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight;
+      }, [logs]);
+
+      // ─── OAuth Flow Functions ─────────────────────────────
+
+      async function startLogin() {
+        if (!clientId) {
+          addLog('Please enter a Client ID first', 'error');
+          return;
+        }
+
+        const state = generateRandomString(32);
+        const nonce = generateRandomString(32);
+        const codeVerifier = generateRandomString(64);
+        const codeChallenge = await generateCodeChallenge(codeVerifier);
+
+        // Store PKCE verifier and state for later
+        sessionStorage.setItem('pkce_verifier', codeVerifier);
+        sessionStorage.setItem('oauth_state', state);
+
+        addLog('Starting Authorization Code flow with PKCE', 'info');
+        addLog(`Code verifier: ${codeVerifier.slice(0, 20)}...`, 'info');
+        addLog(`Code challenge (S256): ${codeChallenge.slice(0, 20)}...`, 'info');
+
+        const params = new URLSearchParams({
+          response_type: 'code',
+          client_id: clientId,
+          redirect_uri: `${SERVER}/demo`,
+          scope: 'openid profile email offline_access',
+          state,
+          nonce,
+          code_challenge: codeChallenge,
+          code_challenge_method: 'S256',
+        });
+
+        window.location.href = `${SERVER}/authorize?${params}`;
+      }
+
+      async function exchangeCode(code, codeVerifier) {
+        addLog('Exchanging authorization code for tokens...', 'info');
+
+        try {
+          const resp = await fetch(`${SERVER}/token`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: new URLSearchParams({
+              grant_type: 'authorization_code',
+              code,
+              redirect_uri: `${SERVER}/demo`,
+              client_id: clientId,
+              code_verifier: codeVerifier,
+            }),
+          });
+
+          const data = await resp.json();
+
+          if (resp.ok) {
+            setTokens(data);
+            addLog('Tokens received successfully!', 'success');
+            if (data.id_token) {
+              const claims = parseJWT(data.id_token);
+              addLog(`ID Token claims: sub=${claims.sub}, name=${claims.name}`, 'info');
+            }
+          } else {
+            addLog(`Token error: ${data.error} - ${data.error_description}`, 'error');
+          }
+        } catch (err) {
+          addLog(`Network error: ${err.message}`, 'error');
+        }
+      }
+
+      async function fetchUserInfo() {
+        addLog('Fetching user info from /userinfo...', 'info');
+        try {
+          const resp = await fetch(`${SERVER}/userinfo`, {
+            headers: { Authorization: `Bearer ${tokens.access_token}` },
+          });
+          const data = await resp.json();
+          if (resp.ok) {
+            setUserInfo(data);
+            addLog('User info received', 'success');
+          } else {
+            addLog(`UserInfo error: ${data.error}`, 'error');
+          }
+        } catch (err) {
+          addLog(`Network error: ${err.message}`, 'error');
+        }
+      }
+
+      async function refreshTokens() {
+        if (!tokens?.refresh_token) {
+          addLog('No refresh token available', 'error');
+          return;
+        }
+
+        addLog('Refreshing tokens (rotation)...', 'info');
+        try {
+          const resp = await fetch(`${SERVER}/token`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: new URLSearchParams({
+              grant_type: 'refresh_token',
+              refresh_token: tokens.refresh_token,
+              client_id: clientId,
+            }),
+          });
+
+          const data = await resp.json();
+          if (resp.ok) {
+            setTokens(data);
+            addLog('Tokens refreshed! New refresh token issued (rotation).', 'success');
+          } else {
+            addLog(`Refresh error: ${data.error} - ${data.error_description}`, 'error');
+            if (data.error === 'invalid_grant') {
+              addLog('Session invalidated. Please login again.', 'error');
+              logout();
+            }
+          }
+        } catch (err) {
+          addLog(`Network error: ${err.message}`, 'error');
+        }
+      }
+
+      async function callProtectedAPI() {
+        addLog('Calling protected API (/userinfo with Bearer token)...', 'info');
+        try {
+          const resp = await fetch(`${SERVER}/userinfo`, {
+            headers: { Authorization: `Bearer ${tokens.access_token}` },
+          });
+          const data = await resp.json();
+          setApiResult(data);
+          addLog(`API response: ${resp.status} ${resp.statusText}`, resp.ok ? 'success' : 'error');
+        } catch (err) {
+          addLog(`API error: ${err.message}`, 'error');
+        }
+      }
+
+      async function revokeToken() {
+        addLog('Revoking refresh token...', 'info');
+        try {
+          await fetch(`${SERVER}/revoke`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: new URLSearchParams({
+              token: tokens.refresh_token,
+              token_type_hint: 'refresh_token',
+            }),
+          });
+          addLog('Token revoked', 'success');
+        } catch (err) {
+          addLog(`Revocation error: ${err.message}`, 'error');
+        }
+      }
+
+      function logout() {
+        setTokens(null);
+        setUserInfo(null);
+        setApiResult(null);
+        sessionStorage.clear();
+        addLog('Logged out. Tokens cleared.', 'info');
+      }
+
+      const isAuthenticated = tokens?.access_token && !isTokenExpired(tokens.access_token);
+      const idTokenClaims = tokens?.id_token ? parseJWT(tokens.id_token) : null;
+
+      return (
+        <div className="container">
+          <h1>OAuth 2.0 Demo Client</h1>
+          <p className="subtitle">Authorization Code + PKCE flow with OpenID Connect</p>
+
+          {/* Setup */}
+          <div className="card setup-card">
+            <h2>Configuration</h2>
+            <label>Client ID (run <code>npm run seed</code> to create one)</label>
+            <input
+              value={clientId}
+              onChange={e => setClientId(e.target.value)}
+              placeholder="Paste your client_id here"
+            />
+            <span className={`status-badge ${isAuthenticated ? 'status-authenticated' : 'status-unauthenticated'}`}>
+              {isAuthenticated ? 'Authenticated' : 'Not Authenticated'}
+            </span>
+          </div>
+
+          {/* Actions */}
+          <div className="card">
+            <h2>Actions</h2>
+            {!isAuthenticated ? (
+              <button className="btn btn-primary" onClick={startLogin}>Login with OAuth</button>
+            ) : (
+              <>
+                <button className="btn btn-success" onClick={callProtectedAPI}>Call Protected API</button>
+                <button className="btn btn-secondary" onClick={refreshTokens}>Refresh Tokens</button>
+                <button className="btn btn-secondary" onClick={revokeToken}>Revoke Token</button>
+                <button className="btn btn-danger" onClick={logout}>Logout</button>
+              </>
+            )}
+          </div>
+
+          {/* User Profile from ID Token */}
+          {idTokenClaims && (
+            <div className="card">
+              <h2>User Profile (from ID Token)</h2>
+              <div className="profile-grid">
+                <div className="profile-item">
+                  <div className="profile-label">Subject (sub)</div>
+                  <div className="profile-value">{idTokenClaims.sub}</div>
+                </div>
+                <div className="profile-item">
+                  <div className="profile-label">Name</div>
+                  <div className="profile-value">{idTokenClaims.name || 'N/A'}</div>
+                </div>
+                <div className="profile-item">
+                  <div className="profile-label">Email</div>
+                  <div className="profile-value">{idTokenClaims.email || 'N/A'}</div>
+                </div>
+                <div className="profile-item">
+                  <div className="profile-label">Roles</div>
+                  <div className="profile-value">{(idTokenClaims.roles || []).join(', ')}</div>
+                </div>
+                <div className="profile-item">
+                  <div className="profile-label">Issuer (iss)</div>
+                  <div className="profile-value">{idTokenClaims.iss}</div>
+                </div>
+                <div className="profile-item">
+                  <div className="profile-label">Audience (aud)</div>
+                  <div className="profile-value">{idTokenClaims.aud}</div>
+                </div>
+                <div className="profile-item">
+                  <div className="profile-label">Issued At</div>
+                  <div className="profile-value">{new Date(idTokenClaims.iat * 1000).toLocaleString()}</div>
+                </div>
+                <div className="profile-item">
+                  <div className="profile-label">Expires</div>
+                  <div className="profile-value">{new Date(idTokenClaims.exp * 1000).toLocaleString()}</div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* UserInfo Response */}
+          {userInfo && (
+            <div className="card">
+              <h2>UserInfo Endpoint Response</h2>
+              <div className="api-result">
+                <pre>{JSON.stringify(userInfo, null, 2)}</pre>
+              </div>
+            </div>
+          )}
+
+          {/* Tokens */}
+          {tokens && (
+            <div className="card">
+              <h2>Tokens</h2>
+              {tokens.access_token && (
+                <>
+                  <strong>Access Token (JWT)</strong>
+                  <div className="token-display">{tokens.access_token}</div>
+                </>
+              )}
+              {tokens.id_token && (
+                <>
+                  <strong style={{marginTop:'12px',display:'block'}}>ID Token (JWT)</strong>
+                  <div className="token-display">{tokens.id_token}</div>
+                </>
+              )}
+              {tokens.refresh_token && (
+                <>
+                  <strong style={{marginTop:'12px',display:'block'}}>Refresh Token (opaque)</strong>
+                  <div className="token-display">{tokens.refresh_token}</div>
+                </>
+              )}
+            </div>
+          )}
+
+          {/* API Result */}
+          {apiResult && (
+            <div className="card">
+              <h2>Protected API Response</h2>
+              <div className="api-result">
+                <pre>{JSON.stringify(apiResult, null, 2)}</pre>
+              </div>
+            </div>
+          )}
+
+          {/* Activity Log */}
+          <div className="card">
+            <h2>Activity Log</h2>
+            <div className="log-container" ref={logRef}>
+              {logs.length === 0 && <div style={{color:'#64748b'}}>No activity yet. Click "Login with OAuth" to begin.</div>}
+              {logs.map((log, i) => (
+                <div key={i} className="log-entry">
+                  <span className="log-time">[{log.time}]</span>{' '}
+                  <span className={`log-${log.type}`}>{log.message}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+  </script>
+</body>
+</html>
